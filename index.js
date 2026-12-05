@@ -1,6 +1,7 @@
 const express = require('express');
 const bodyParser = require("body-parser");
 const admin = require("firebase-admin");
+const { registerAiRoutes } = require("./ai_router");
 
 // Load service account json or fallback to environment variable
 let serviceAccount;
@@ -43,21 +44,11 @@ function sanitizeData(data) {
     return sanitized;
 }
 
-app.post("/send-single", async (req, res) => {
-    const { title, body, token, data, tag } = req.body;
-    console.log("send-single received:", { title, body, tag, hasToken: !!token });
-
-    if (!title || !body) {
-        return res.status(400).send("Title and body are required");
-    }
-
-    if (!token) {
-        return res.status(400).send("No device token provided");
-    }
-
+// Helper: build an FCM payload that triggers Dart handlers on Android without
+// generating a second OS system-tray duplicate notification, while preserving APNs
+// alert banners for iOS devices.
+function buildFcmMessage({ title, body, data, tag, token, tokens, topic }) {
     const notifTag = tag || (data && (data.tag || data.groupId || data.senderUid));
-
-    // Data payload enables background handler to build rich notifications on Android with actions & grouping
     const payloadData = sanitizeData({
         ...(data || {}),
         title: title,
@@ -65,23 +56,10 @@ app.post("/send-single", async (req, res) => {
         tag: notifTag ? String(notifTag) : '',
     });
 
-    // Dual payload: standard notification for instant system tray alert on Android & iOS,
-    // plus data payload for rich background handling, inline actions & deep linking.
     const message = {
-        token: token,
-        notification: {
-            title: title,
-            body: body,
-        },
         data: payloadData,
         android: {
             priority: 'high',
-            notification: {
-                channelId: 'high_importance_channel',
-                clickAction: 'FLUTTER_NOTIFICATION_CLICK',
-                sound: 'default',
-                tag: notifTag ? String(notifTag) : undefined,
-            },
         },
         apns: {
             payload: {
@@ -97,6 +75,26 @@ app.post("/send-single", async (req, res) => {
             },
         },
     };
+
+    if (token) message.token = token;
+    if (tokens) message.tokens = tokens;
+    if (topic) message.topic = topic;
+    return message;
+}
+
+app.post("/send-single", async (req, res) => {
+    const { title, body, token, data, tag } = req.body;
+    console.log("send-single received:", { title, body, tag, hasToken: !!token });
+
+    if (!title || !body) {
+        return res.status(400).send("Title and body are required");
+    }
+
+    if (!token) {
+        return res.status(400).send("No device token provided");
+    }
+
+    const message = buildFcmMessage({ title, body, data, tag, token });
 
     try {
         const response = await admin.messaging().send(message);
@@ -120,45 +118,14 @@ app.post("/send-multiple", async (req, res) => {
         return res.status(400).send("A list of device tokens is required");
     }
 
-    const notifTag = tag || (data && (data.tag || data.groupId || data.senderUid));
+    const uniqueTokens = Array.from(
+        new Set(tokens.map((t) => String(t ?? "").trim()).filter(Boolean))
+    );
+    if (uniqueTokens.length === 0) {
+        return res.status(400).send("A list of valid device tokens is required");
+    }
 
-    const payloadData = sanitizeData({
-        ...(data || {}),
-        title: title,
-        body: body,
-        tag: notifTag ? String(notifTag) : '',
-    });
-
-    const message = {
-        tokens: tokens,
-        notification: {
-            title: title,
-            body: body,
-        },
-        data: payloadData,
-        android: {
-            priority: 'high',
-            notification: {
-                channelId: 'high_importance_channel',
-                clickAction: 'FLUTTER_NOTIFICATION_CLICK',
-                sound: 'default',
-                tag: notifTag ? String(notifTag) : undefined,
-            },
-        },
-        apns: {
-            payload: {
-                aps: {
-                    alert: {
-                        title: title,
-                        body: body,
-                    },
-                    sound: 'default',
-                    contentAvailable: true,
-                    badge: 1,
-                },
-            },
-        },
-    };
+    const message = buildFcmMessage({ title, body, data, tag, tokens: uniqueTokens });
 
     try {
         const response = await admin.messaging().sendEachForMulticast(message);
@@ -201,33 +168,19 @@ app.post("/notify-update", async (req, res) => {
         ? (summary.length > 140 ? summary.slice(0, 137) + "..." : summary)
         : `Tap to download and install Build ${buildNum || "latest"}.`;
 
-    const payloadData = sanitizeData({
-        type: "app_update",
-        versionName: displayVersion,
-        versionCode: buildNum,
-        releaseNotes: String(releaseNotes || "").trim(),
-        forceUpdate: isForced ? "true" : "false",
+    const message = buildFcmMessage({
         title,
         body,
-    });
-
-    const message = {
+        tag: "app_update",
         topic: "app_updates",
-        notification: {
-            title,
-            body,
+        data: {
+            type: "app_update",
+            versionName: displayVersion,
+            versionCode: buildNum,
+            releaseNotes: String(releaseNotes || "").trim(),
+            forceUpdate: isForced ? "true" : "false",
         },
-        data: payloadData,
-        android: {
-            priority: "high",
-            notification: {
-                channelId: "app_updates_channel",
-                clickAction: "FLUTTER_NOTIFICATION_CLICK",
-                sound: "default",
-                tag: "app_update",
-            },
-        },
-    };
+    });
 
     try {
         const response = await admin.messaging().send(message);
@@ -239,7 +192,13 @@ app.post("/notify-update", async (req, res) => {
     }
 });
 
+registerAiRoutes(app, { admin });
+
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-    console.log(`Server is running on port ${PORT}`);
-});
+if (require.main === module) {
+    app.listen(PORT, () => {
+        console.log(`Server is running on port ${PORT}`);
+    });
+}
+
+module.exports = { app, buildFcmMessage, sanitizeData };
