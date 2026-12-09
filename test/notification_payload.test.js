@@ -28,6 +28,8 @@ test("buildFcmMessage omits top-level notification and android.notification to p
 
     assert.equal(msg.apns.payload.aps.alert.title, "Queen Pooja");
     assert.equal(msg.apns.payload.aps.alert.body, "Happy Birthday!");
+    assert.equal(msg.android.collapseKey, "msg_1");
+    assert.equal(msg.apns.headers["apns-collapse-id"], "msg_1");
 });
 
 test("buildFcmMessage supports topic updates without dual Android notification block", () => {
@@ -47,8 +49,27 @@ test("buildFcmMessage supports topic updates without dual Android notification b
     assert.equal("notification" in msg, false);
     assert.equal(msg.android.priority, "high");
     assert.equal("notification" in msg.android, false);
+    assert.equal(msg.android.collapseKey, "app_update_12");
+    assert.equal(msg.apns.headers["apns-collapse-id"], "app_update_12");
     assert.equal(msg.data.versionCode, "12");
     assert.equal(msg.data.tag, "app_update");
+});
+
+test("buildFcmMessage omits collapseKey when neither messageId nor versionCode is present", () => {
+    const msg = buildFcmMessage({
+        title: "Story Update",
+        body: "Added a photo",
+        tag: "story_alice",
+        token: " token_1 ",
+        data: {
+            type: "story",
+            senderUid: "alice",
+        },
+    });
+
+    assert.equal(msg.token, "token_1");
+    assert.equal("collapseKey" in msg.android, false);
+    assert.equal("headers" in msg.apns, false);
 });
 
 test("sanitizeData converts all values to strings cleanly", () => {

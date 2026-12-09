@@ -56,27 +56,46 @@ function buildFcmMessage({ title, body, data, tag, token, tokens, topic }) {
         tag: notifTag ? String(notifTag) : '',
     });
 
-    const message = {
-        data: payloadData,
-        android: {
-            priority: 'high',
-        },
-        apns: {
-            payload: {
-                aps: {
-                    alert: {
-                        title: title,
-                        body: body,
-                    },
-                    sound: 'default',
-                    contentAvailable: true,
-                    badge: 1,
+    const cleanMessageId = data && data.messageId != null
+        ? String(data.messageId).trim()
+        : '';
+    const cleanUpdateCode = data && data.type === 'app_update' && data.versionCode != null
+        ? String(data.versionCode).trim()
+        : '';
+    const rawCollapseId = cleanMessageId || (cleanUpdateCode ? `app_update_${cleanUpdateCode}` : '');
+    const collapseId = rawCollapseId ? rawCollapseId.slice(0, 64) : '';
+
+    const androidConfig = {
+        priority: 'high',
+    };
+    const apnsConfig = {
+        payload: {
+            aps: {
+                alert: {
+                    title: title,
+                    body: body,
                 },
+                sound: 'default',
+                contentAvailable: true,
+                badge: 1,
             },
         },
     };
 
-    if (token) message.token = token;
+    if (collapseId) {
+        androidConfig.collapseKey = collapseId;
+        apnsConfig.headers = {
+            'apns-collapse-id': collapseId,
+        };
+    }
+
+    const message = {
+        data: payloadData,
+        android: androidConfig,
+        apns: apnsConfig,
+    };
+
+    if (token) message.token = String(token).trim();
     if (tokens) message.tokens = tokens;
     if (topic) message.topic = topic;
     return message;
@@ -84,17 +103,18 @@ function buildFcmMessage({ title, body, data, tag, token, tokens, topic }) {
 
 app.post("/send-single", async (req, res) => {
     const { title, body, token, data, tag } = req.body;
-    console.log("send-single received:", { title, body, tag, hasToken: !!token });
+    const cleanToken = String(token ?? "").trim();
+    console.log("send-single received:", { title, body, tag, hasToken: !!cleanToken });
 
     if (!title || !body) {
         return res.status(400).send("Title and body are required");
     }
 
-    if (!token) {
+    if (!cleanToken) {
         return res.status(400).send("No device token provided");
     }
 
-    const message = buildFcmMessage({ title, body, data, tag, token });
+    const message = buildFcmMessage({ title, body, data, tag, token: cleanToken });
 
     try {
         const response = await admin.messaging().send(message);
