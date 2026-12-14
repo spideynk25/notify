@@ -221,4 +221,7 @@ if (require.main === module) {
     });
 }
 
-module.exports = { app, buildFcmMessage, sanitizeData };
+app.app = app;
+app.buildFcmMessage = buildFcmMessage;
+app.sanitizeData = sanitizeData;
+module.exports = app;

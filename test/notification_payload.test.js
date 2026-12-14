@@ -1,6 +1,13 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { buildFcmMessage, sanitizeData } = require("../index");
+const app = require("../index");
+const { buildFcmMessage, sanitizeData } = app;
+
+test("default export is an Express request handler function for Vercel", () => {
+    assert.equal(typeof app, "function");
+    assert.equal(typeof buildFcmMessage, "function");
+    assert.equal(typeof sanitizeData, "function");
+});
 
 test("buildFcmMessage omits top-level notification and android.notification to prevent duplicate Android notifications", () => {
     const msg = buildFcmMessage({
